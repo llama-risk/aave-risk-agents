@@ -64,13 +64,10 @@ contract AaveV4EquityAdapterAgent is BaseAaveV4EquityAgent {
     (, , address adapter) = _adapter(market);
     IEquityMultiplierAdapter equityAdapter = IEquityMultiplierAdapter(adapter);
 
-    if (action == OPEN_GATE) {
-      equityAdapter.openGate(p0, uint64(p1));
-    } else if (action == CLOSE_GATE) {
-      equityAdapter.closeGate();
-    } else if (action == SCHEDULE_HOLD) {
-      equityAdapter.scheduleHold(uint64(p0), uint64(p1), p2);
-    } else {
+    if (action == OPEN_GATE) equityAdapter.openGate(p0, uint64(p1));
+    if (action == CLOSE_GATE) equityAdapter.closeGate();
+    if (action == SCHEDULE_HOLD) equityAdapter.scheduleHold(uint64(p0), uint64(p1), p2);
+    if (action == RELEASE) {
       // the adapter's issuer and price band checks decide whether the hold can end
       try equityAdapter.release() {} catch (bytes memory reason) {
         emit ReleaseFailed(adapter, reason);
