@@ -70,6 +70,19 @@ contract AaveV4EquityPauseAgent_Test is AaveV4EquityAgentTestBase('EquityPauseUp
     assertFalse(_valid(UNPAUSE));
   }
 
+  function test_invalidWhenReadsFail() public {
+    bytes memory value = _validValue();
+    vm.mockCall(address(_adapter), abi.encodeCall(_adapter.holdStatus, ()), abi.encode(2, 0));
+    assertFalse(_valid(value));
+    vm.clearMockedCalls();
+    vm.mockCallRevert(
+      address(_spoke),
+      abi.encodeWithSelector(_spoke.getReserveConfig.selector),
+      ''
+    );
+    assertFalse(_valid(value));
+  }
+
   function _paused() internal view returns (bool) {
     return _spoke.getReserveConfig(RESERVE_ID).paused;
   }
