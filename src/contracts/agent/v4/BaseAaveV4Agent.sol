@@ -7,6 +7,7 @@ import {IRiskOracle} from 'chaos-agents/src/contracts/dependencies/IRiskOracle.s
 import {ShortStrings, ShortString} from 'openzeppelin-contracts/contracts/utils/ShortStrings.sol';
 import {Strings} from 'openzeppelin-contracts/contracts/utils/Strings.sol';
 
+import {IAaveOracle} from '../../dependencies/v4/IAaveOracle.sol';
 import {IAccessManaged} from '../../dependencies/v4/IAccessManaged.sol';
 import {IAccessManager} from '../../dependencies/v4/IAccessManager.sol';
 import {IHub} from '../../dependencies/v4/IHub.sol';
@@ -180,6 +181,18 @@ abstract contract BaseAaveV4Agent is BaseAgent {
     (ok, reserveId) = _staticcallWord(spoke, abi.encodeCall(ISpoke.getReserveId, (hub, assetId)));
     if (!ok) return (false, 0, 0);
     return (true, assetId, reserveId);
+  }
+
+  function _reserveSource(address spoke, uint256 reserveId) internal view returns (address) {
+    (bool ok, uint256 oracle) = _staticcallWord(spoke, abi.encodeCall(ISpoke.ORACLE, ()));
+    if (!ok || oracle == 0 || oracle > type(uint160).max) return address(0);
+    uint256 source;
+    (ok, source) = _staticcallWord(
+      address(uint160(oracle)),
+      abi.encodeCall(IAaveOracle.getReserveSource, (reserveId))
+    );
+    if (!ok || source > type(uint160).max) return address(0);
+    return address(uint160(source));
   }
 
   function _canCallConfigurator(bytes4 selector) internal view virtual returns (bool) {
