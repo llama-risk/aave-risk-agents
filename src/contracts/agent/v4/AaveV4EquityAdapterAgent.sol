@@ -110,6 +110,7 @@ contract AaveV4EquityAdapterAgent is BaseAaveV4EquityAgent {
       okDuration &&
       okGap &&
       gate[2] == 0 &&
+      _noHold(adapter) &&
       step != 0 &&
       step <= maxStep &&
       expiresAt > block.timestamp &&
@@ -133,26 +134,51 @@ contract AaveV4EquityAdapterAgent is BaseAaveV4EquityAgent {
     uint256 releaseAfter,
     uint256 k
   ) internal view returns (bool) {
-    (bool ok, uint256[] memory hold) = _hold(adapter);
-    (bool okNotice, uint256 notice) = _read(
+    return
+      _noHold(adapter) &&
+      _noGate(adapter) &&
+      k != 0 &&
+      releaseAfter <= type(uint64).max &&
+      _holdTimesOk(adapter, at, releaseAfter) &&
+      _canCallImmediately(address(this), adapter, IEquityMultiplierAdapter.scheduleHold.selector);
+  }
+
+  /// @dev at is MIN_HOLD_NOTICE to MAX_HOLD_NOTICE ahead, and the hold lasts at most MAX_HOLD_DURATION
+  function _holdTimesOk(
+    address adapter,
+    uint256 at,
+    uint256 releaseAfter
+  ) internal view returns (bool) {
+    (bool okMin, uint256 minNotice) = _read(
       adapter,
       IEquityMultiplierAdapter.MIN_HOLD_NOTICE.selector
+    );
+    (bool okMax, uint256 maxNotice) = _read(
+      adapter,
+      IEquityMultiplierAdapter.MAX_HOLD_NOTICE.selector
     );
     (bool okDuration, uint256 maxDuration) = _read(
       adapter,
       IEquityMultiplierAdapter.MAX_HOLD_DURATION.selector
     );
     return
-      ok &&
-      okNotice &&
+      okMin &&
+      okMax &&
       okDuration &&
-      hold[0] == 0 &&
-      k != 0 &&
-      releaseAfter <= type(uint64).max &&
-      at >= block.timestamp + notice &&
+      at >= block.timestamp + minNotice &&
+      at - block.timestamp <= maxNotice &&
       releaseAfter >= at &&
-      releaseAfter - at <= maxDuration &&
-      _canCallImmediately(address(this), adapter, IEquityMultiplierAdapter.scheduleHold.selector);
+      releaseAfter - at <= maxDuration;
+  }
+
+  function _noGate(address adapter) internal view returns (bool) {
+    (bool ok, uint256[] memory gate) = _gate(adapter);
+    return ok && gate[2] == 0;
+  }
+
+  function _noHold(address adapter) internal view returns (bool) {
+    (bool ok, uint256[] memory hold) = _hold(adapter);
+    return ok && hold[0] == 0;
   }
 
   function _canRelease(address adapter) internal view returns (bool) {

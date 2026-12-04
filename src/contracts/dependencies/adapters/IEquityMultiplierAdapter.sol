@@ -13,6 +13,8 @@ interface IEquityMultiplierAdapter {
 
   function MIN_HOLD_NOTICE() external view returns (uint256);
 
+  function MAX_HOLD_NOTICE() external view returns (uint256);
+
   function TOKEN() external view returns (address);
 
   function gate() external view returns (uint256 step, uint256 openedAt, uint256 expiresAt);
