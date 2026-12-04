@@ -43,6 +43,10 @@ contract AaveV4AgentHarness is BaseAaveV4Agent {
     return _spokeAssetId(hub, spoke, asset);
   }
 
+  function reserveSource(address spoke, uint256 id) external view returns (address) {
+    return _reserveSource(spoke, id);
+  }
+
   function decodeUint(bytes calldata value, uint256 max) external pure returns (bool, uint256) {
     return _decodeUint(value, max);
   }

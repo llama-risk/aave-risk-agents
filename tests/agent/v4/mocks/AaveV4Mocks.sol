@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: BUSL-1.1
 pragma solidity ^0.8.27;
 
+import {ERC20} from 'openzeppelin-contracts/contracts/token/ERC20/ERC20.sol';
+
 import {ISpoke} from '../../../../src/contracts/dependencies/v4/ISpoke.sol';
 
 contract HubMock {
@@ -87,6 +89,8 @@ contract RawReturnMock {
 }
 
 contract SpokeMock {
+  address public authority;
+  address public ORACLE;
   mapping(address => mapping(uint256 => uint256)) internal _reserveIds;
   mapping(address => mapping(uint256 => bool)) internal _reserves;
   mapping(uint256 => ISpoke.ReserveConfig) internal _configs;
@@ -96,6 +100,18 @@ contract SpokeMock {
   function addReserve(address hub, uint256 assetId, uint256 reserveId) external {
     _reserves[hub][assetId] = true;
     _reserveIds[hub][assetId] = reserveId;
+  }
+
+  function setAuthority(address authority_) external {
+    authority = authority_;
+  }
+
+  function setOracle(address oracle) external {
+    ORACLE = oracle;
+  }
+
+  function setPaused(uint256 reserveId, bool paused) external {
+    _configs[reserveId].paused = paused;
   }
 
   function setCollateralRisk(uint256 reserveId, uint24 collateralRisk) external {
@@ -201,5 +217,61 @@ contract SpokeConfiguratorMock is ConfiguratorMock {
     lastReserveId = reserveId;
     lastCollateralRisk = collateralRisk;
     calls++;
+  }
+
+  function addCollateralFactor(
+    address spoke,
+    uint256 reserveId,
+    uint16 collateralFactor
+  ) external returns (uint32 key) {
+    calls++;
+    SpokeMock target = SpokeMock(spoke);
+    uint32 latest = target.getReserve(reserveId).dynamicConfigKey;
+    ISpoke.DynamicReserveConfig memory config = target.getDynamicReserveConfig(reserveId, latest);
+    config.collateralFactor = collateralFactor;
+    key = latest + 1;
+    target.setDynamicConfigKey(reserveId, key);
+    target.setDynamicReserveConfig(reserveId, key, config);
+  }
+
+  function updateCollateralFactor(
+    address spoke,
+    uint256 reserveId,
+    uint32 key,
+    uint16 collateralFactor
+  ) external {
+    calls++;
+    SpokeMock target = SpokeMock(spoke);
+    ISpoke.DynamicReserveConfig memory config = target.getDynamicReserveConfig(reserveId, key);
+    config.collateralFactor = collateralFactor;
+    target.setDynamicReserveConfig(reserveId, key, config);
+  }
+
+  function pauseReserve(address spoke, uint256 reserveId) external {
+    calls++;
+    SpokeMock(spoke).setPaused(reserveId, true);
+  }
+
+  function updatePaused(address spoke, uint256 reserveId, bool paused) external {
+    calls++;
+    SpokeMock(spoke).setPaused(reserveId, paused);
+  }
+}
+
+contract ReserveSourceOracleMock {
+  mapping(uint256 => address) public getReserveSource;
+
+  function setReserveSource(uint256 reserveId, address source) external {
+    getReserveSource[reserveId] = source;
+  }
+}
+
+contract EquityTokenMock is ERC20('', '') {
+  function decimals() public pure override returns (uint8) {
+    return 8;
+  }
+
+  function mint(address to, uint256 amount) external {
+    _mint(to, amount);
   }
 }
