@@ -25,6 +25,18 @@ contract AaveV4EquityPauseAgent is BaseAaveV4EquityAgent {
     address configurator
   ) BaseAaveV4EquityAgent(agentHub, rangeValidationModule, 'EquityPauseUpdate', configurator) {}
 
+  error ReserveStillPaused();
+
+  /// @notice Forgets the agent's pause once the reserve is unpaused, so the agent never lifts a
+  ///         later pause it did not set. Anyone can call it
+  function sync(address hub, address spoke, address asset) external {
+    (bool ok, , uint256 reserveId) = _reserveId(hub, spoke, asset);
+    ISpoke.ReserveConfig memory config;
+    if (ok) (ok, config) = _reserveConfig(spoke, reserveId);
+    if (!ok || config.paused) revert ReserveStillPaused();
+    delete pausedByAgent[marketId(hub, spoke, asset)];
+  }
+
   function _validateUpdate(
     uint256,
     bytes calldata,
