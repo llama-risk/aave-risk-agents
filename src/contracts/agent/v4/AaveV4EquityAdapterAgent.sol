@@ -78,7 +78,7 @@ contract AaveV4EquityAdapterAgent is BaseAaveV4EquityAgent {
       }
     }
     if (action == HOLD) {
-      // the adapter checks the issuer flag or an unexplained m; a hold in force only gets its snapshot
+      // a hold in force only needs its snapshot
       (, uint256[] memory hold) = _hold(adapter);
       if (hold[0] != 0 && block.timestamp >= hold[0]) {
         try equityAdapter.snapshotHold() {} catch (bytes memory reason) {
@@ -134,22 +134,8 @@ contract AaveV4EquityAdapterAgent is BaseAaveV4EquityAgent {
     uint256 releaseAfter,
     uint256 k
   ) internal view returns (bool) {
-    return
-      _noHold(adapter) &&
-      _noGate(adapter) &&
-      k != 0 &&
-      releaseAfter <= type(uint64).max &&
-      _holdTimesOk(adapter, at, releaseAfter) &&
-      _canCallImmediately(address(this), adapter, IEquityMultiplierAdapter.scheduleHold.selector);
-  }
-
-  /// @dev at is at least MIN_HOLD_NOTICE ahead, and the hold lasts at most MAX_HOLD_DURATION
-  function _holdTimesOk(
-    address adapter,
-    uint256 at,
-    uint256 releaseAfter
-  ) internal view returns (bool) {
-    (bool okMin, uint256 minNotice) = _read(
+    (bool ok, uint256[] memory hold) = _hold(adapter);
+    (bool okNotice, uint256 notice) = _read(
       adapter,
       IEquityMultiplierAdapter.MIN_HOLD_NOTICE.selector
     );
@@ -158,11 +144,17 @@ contract AaveV4EquityAdapterAgent is BaseAaveV4EquityAgent {
       IEquityMultiplierAdapter.MAX_HOLD_DURATION.selector
     );
     return
-      okMin &&
+      ok &&
+      okNotice &&
       okDuration &&
-      at >= block.timestamp + minNotice &&
+      hold[0] == 0 &&
+      _noGate(adapter) &&
+      k != 0 &&
+      releaseAfter <= type(uint64).max &&
+      at >= block.timestamp + notice &&
       releaseAfter >= at &&
-      releaseAfter - at <= maxDuration;
+      releaseAfter - at <= maxDuration &&
+      _canCallImmediately(address(this), adapter, IEquityMultiplierAdapter.scheduleHold.selector);
   }
 
   function _noGate(address adapter) internal view returns (bool) {
