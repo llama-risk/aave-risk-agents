@@ -70,7 +70,9 @@ contract AaveV4EquitySuspendAgent_Test is AaveV4EquityAgentTestBase('EquitySuspe
     _adapter.setHold(block.timestamp, block.timestamp + 8 hours, 2e18);
     assertFalse(_valid(RESTORE));
 
-    vm.warp(block.timestamp + 4 days);
+    vm.warp(block.timestamp + 30 days);
+    assertFalse(_valid(RESTORE));
+    _adapter.release();
     assertTrue(_valid(RESTORE));
   }
 

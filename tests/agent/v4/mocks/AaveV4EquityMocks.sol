@@ -48,7 +48,7 @@ contract EquityAdapterMock {
 
   function holdStatus() external view returns (bool holding, bool released) {
     Hold memory h = scheduledHold;
-    holding = h.at != 0 && block.timestamp >= h.at && block.timestamp < h.at + MAX_HOLD_DURATION;
+    holding = h.at != 0 && block.timestamp >= h.at;
     return (holding, _released);
   }
 
