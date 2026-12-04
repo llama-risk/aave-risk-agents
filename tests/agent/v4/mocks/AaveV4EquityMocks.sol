@@ -22,6 +22,7 @@ contract EquityAdapterMock {
   uint256 public constant MAX_GATE_DURATION = 7 days;
   uint256 public constant MAX_HOLD_DURATION = 4 days;
   uint256 public constant MIN_HOLD_NOTICE = 24 hours;
+  uint256 public constant MAX_HOLD_NOTICE = 7 days;
 
   address public immutable authority;
   address public immutable TOKEN;
@@ -55,6 +56,7 @@ contract EquityAdapterMock {
 
   function openGate(uint256 step, uint64 expiresAt) external restricted {
     require(gate.expiresAt == 0, 'GateAlreadyOpen');
+    require(scheduledHold.at == 0, 'HoldAlreadyScheduled');
     require(
       step != 0 &&
         step <= MAX_STEP &&
@@ -75,14 +77,16 @@ contract EquityAdapterMock {
 
   function scheduleHold(uint64 at, uint64 releaseAfter, uint256 k) external restricted {
     require(scheduledHold.at == 0, 'HoldAlreadyScheduled');
+    require(gate.expiresAt == 0, 'GateAlreadyOpen');
     require(
       k != 0 &&
         releaseAfter >= at &&
         releaseAfter <= at + MAX_HOLD_DURATION &&
-        at >= block.timestamp + MIN_HOLD_NOTICE,
+        at >= block.timestamp + MIN_HOLD_NOTICE &&
+        at <= block.timestamp + MAX_HOLD_NOTICE,
       'InvalidHold'
     );
-    setHold(at, releaseAfter, k);
+    scheduledHold = Hold(at, releaseAfter, k, 0);
   }
 
   function snapshotHold() external {
@@ -98,7 +102,6 @@ contract EquityAdapterMock {
     require(holdTriggered, 'HoldNotTriggered');
     if (h.at == 0) h = Hold(0, block.timestamp, 1e18, 0);
     scheduledHold = Hold(block.timestamp, h.releaseAfter, h.k, uint256(latestAnswer));
-    _released = false;
   }
 
   function setHoldTriggered(bool triggered) external {
