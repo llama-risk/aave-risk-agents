@@ -36,7 +36,7 @@ contract AaveV4EquityAdapterAgent_Test is AaveV4EquityAgentTestBase('EquityAdapt
   }
 
   function test_validate_rejectsUnknownAction() public view {
-    assertFalse(_valid(abi.encode(uint256(4), STEP, block.timestamp + 1 days, 0)));
+    assertFalse(_valid(abi.encode(uint256(5), STEP, block.timestamp + 1 days, 0)));
   }
 
   function test_openAndCloseGate() public {
@@ -133,6 +133,48 @@ contract AaveV4EquityAdapterAgent_Test is AaveV4EquityAgentTestBase('EquityAdapt
     assertTrue(_checkAndPerformAutomation(_agentId));
     (uint256 at, , , ) = _adapter.scheduledHold();
     assertEq(at, block.timestamp);
+  }
+
+  function test_hold_startsHold() public {
+    _adapter.setHoldTriggered(true);
+    assertTrue(_run(_value(4, 0, 0, 0)));
+    (uint256 at, uint256 releaseAfter, uint256 k, uint256 heldShare) = _adapter.scheduledHold();
+    assertEq(
+      abi.encode(at, releaseAfter, k, heldShare),
+      abi.encode(block.timestamp, block.timestamp, 1e18, 180e8)
+    );
+    assertFalse(_valid(_value(4, 0, 0, 0)));
+  }
+
+  function test_hold_bringsScheduledHoldForward() public {
+    _adapter.setHold(block.timestamp + 1 days, block.timestamp + 2 days, 2e18);
+    _adapter.setHoldTriggered(true);
+    assertTrue(_run(_value(4, 0, 0, 0)));
+    (uint256 at, uint256 releaseAfter, uint256 k, ) = _adapter.scheduledHold();
+    assertEq(
+      abi.encode(at, releaseAfter, k),
+      abi.encode(block.timestamp, block.timestamp + 2 days, 2e18)
+    );
+  }
+
+  function test_hold_snapshotsHoldInForce() public {
+    _adapter.setHold(block.timestamp, block.timestamp + 8 hours, 2e18);
+    assertTrue(_run(_value(4, 0, 0, 0)));
+    (, , , uint256 heldShare) = _adapter.scheduledHold();
+    assertEq(heldShare, 180e8);
+    assertFalse(_valid(_value(4, 0, 0, 0)));
+  }
+
+  function test_hold_failureEmitsHoldFailed() public {
+    _publish(_value(4, 0, 0, 0));
+    vm.expectEmit(address(_adapterAgent));
+    emit AaveV4EquityAdapterAgent.HoldFailed(
+      address(_adapter),
+      abi.encodeWithSignature('Error(string)', 'HoldNotTriggered')
+    );
+    assertTrue(_checkAndPerformAutomation(_agentId));
+    (uint256 at, , , ) = _adapter.scheduledHold();
+    assertEq(at, 0);
   }
 
   function _assertMatchesAdapter(bytes memory value, bytes memory call) internal {

@@ -30,6 +30,8 @@ interface IEquityMultiplierAdapter {
 
   function scheduleHold(uint64 at, uint64 releaseAfter, uint256 k) external;
 
+  function hold() external;
+
   function release() external;
 
   function snapshotHold() external;
