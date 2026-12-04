@@ -170,15 +170,10 @@ contract AaveV4EquityAdapterAgent_Test is AaveV4EquityAgentTestBase('EquityAdapt
     assertFalse(_valid(_value(4, 0, 0, 0)));
   }
 
-  function test_hold_bringsScheduledHoldForward() public {
+  function test_hold_neverBringsScheduledHoldForward() public {
     _adapter.setHold(block.timestamp + 1 days, block.timestamp + 2 days, 2e18);
     _adapter.setHoldTriggered(true);
-    assertTrue(_run(_value(4, 0, 0, 0)));
-    (uint256 at, uint256 releaseAfter, uint256 k, ) = _adapter.scheduledHold();
-    assertEq(
-      abi.encode(at, releaseAfter, k),
-      abi.encode(block.timestamp, block.timestamp + 2 days, 2e18)
-    );
+    assertFalse(_valid(_value(4, 0, 0, 0)));
   }
 
   function test_hold_snapshotsHoldInForce() public {

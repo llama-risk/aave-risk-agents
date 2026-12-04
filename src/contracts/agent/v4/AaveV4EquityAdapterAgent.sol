@@ -172,12 +172,12 @@ contract AaveV4EquityAdapterAgent is BaseAaveV4EquityAgent {
     return ok && hold[0] != 0 && block.timestamp >= hold[1];
   }
 
-  /// @dev No hold in force, or one in force with no held price yet
+  /// @dev No hold scheduled, or one in force with no held price yet. Never brings a scheduled hold forward
   function _canHold(address adapter) internal view returns (bool) {
     (bool ok, uint256[] memory hold) = _hold(adapter);
     return
       ok &&
-      (hold[0] == 0 || block.timestamp < hold[0] || hold[3] == 0) &&
+      (hold[0] == 0 || (block.timestamp >= hold[0] && hold[3] == 0)) &&
       _canCallImmediately(address(this), adapter, IEquityMultiplierAdapter.hold.selector);
   }
 
