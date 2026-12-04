@@ -27,8 +27,7 @@ contract AaveV4EquityPauseAgent is BaseAaveV4EquityAgent {
 
   error ReserveStillPaused();
 
-  /// @notice Forgets the agent's pause once the reserve is unpaused, so the agent never lifts a
-  ///         later pause it did not set. Anyone can call it
+  /// @notice Clears pausedByAgent once the reserve is unpaused. Anyone
   function sync(address hub, address spoke, address asset) external {
     (bool ok, , uint256 reserveId) = _reserveId(hub, spoke, asset);
     ISpoke.ReserveConfig memory config;
