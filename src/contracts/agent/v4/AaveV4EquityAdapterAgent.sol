@@ -9,18 +9,21 @@ import {IEquityMultiplierAdapter} from '../../dependencies/adapters/IEquityMulti
 /**
  * @title AaveV4EquityAdapterAgent
  * @author LlamaRisk
- * @notice Opens and closes dividend gates and schedules and releases split holds on the reserve's
+ * @notice Opens and closes dividend gates and schedules, starts and releases split holds on the reserve's
  *         EquityMultiplierAdapter. The update value is abi.encode(action, p0, p1, p2):
- *         OPEN_GATE(step, expiresAt), CLOSE_GATE, SCHEDULE_HOLD(at, releaseAfter, k), RELEASE.
- *         Validation mirrors the adapter's own checks. A failed release emits ReleaseFailed.
+ *         OPEN_GATE(step, expiresAt), CLOSE_GATE, SCHEDULE_HOLD(at, releaseAfter, k), RELEASE, HOLD.
+ *         HOLD starts a hold now, or snapshots the held price of one that started without it.
+ *         Validation mirrors the adapter's own checks. A failed release or hold emits ReleaseFailed or HoldFailed.
  */
 contract AaveV4EquityAdapterAgent is BaseAaveV4EquityAgent {
   uint256 public constant OPEN_GATE = 0;
   uint256 public constant CLOSE_GATE = 1;
   uint256 public constant SCHEDULE_HOLD = 2;
   uint256 public constant RELEASE = 3;
+  uint256 public constant HOLD = 4;
 
   event ReleaseFailed(address indexed adapter, bytes reason);
+  event HoldFailed(address indexed adapter, bytes reason);
 
   constructor(
     address agentHub,
@@ -47,6 +50,7 @@ contract AaveV4EquityAdapterAgent is BaseAaveV4EquityAgent {
     if (action == CLOSE_GATE) return _canCloseGate(adapter);
     if (action == SCHEDULE_HOLD) return _canScheduleHold(adapter, p0, p1, p2);
     if (action == RELEASE) return _canRelease(adapter);
+    if (action == HOLD) return _canHold(adapter);
     return false;
   }
 
@@ -71,6 +75,19 @@ contract AaveV4EquityAdapterAgent is BaseAaveV4EquityAgent {
       // the adapter's issuer and price band checks decide whether the hold can end
       try equityAdapter.release() {} catch (bytes memory reason) {
         emit ReleaseFailed(adapter, reason);
+      }
+    }
+    if (action == HOLD) {
+      // the adapter checks the issuer flag or an unexplained m; a hold in force only gets its snapshot
+      (, uint256[] memory hold) = _hold(adapter);
+      if (hold[0] != 0 && block.timestamp >= hold[0]) {
+        try equityAdapter.snapshotHold() {} catch (bytes memory reason) {
+          emit HoldFailed(adapter, reason);
+        }
+      } else {
+        try equityAdapter.hold() {} catch (bytes memory reason) {
+          emit HoldFailed(adapter, reason);
+        }
       }
     }
   }
@@ -141,6 +158,12 @@ contract AaveV4EquityAdapterAgent is BaseAaveV4EquityAgent {
   function _canRelease(address adapter) internal view returns (bool) {
     (bool ok, uint256[] memory hold) = _hold(adapter);
     return ok && hold[0] != 0 && block.timestamp >= hold[1];
+  }
+
+  /// @dev No hold in force, or one in force with no held price yet
+  function _canHold(address adapter) internal view returns (bool) {
+    (bool ok, uint256[] memory hold) = _hold(adapter);
+    return ok && (hold[0] == 0 || block.timestamp < hold[0] || hold[3] == 0);
   }
 
   function _gate(address adapter) internal view returns (bool, uint256[] memory) {
