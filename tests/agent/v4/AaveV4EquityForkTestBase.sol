@@ -35,10 +35,11 @@ abstract contract AaveV4EquityForkTestBase is AaveV4ForkTestBase {
   }
 
   function _grantAdapterRole(address agent) internal {
-    bytes4[] memory selectors = new bytes4[](3);
+    bytes4[] memory selectors = new bytes4[](4);
     selectors[0] = IEquityMultiplierAdapter.openGate.selector;
     selectors[1] = IEquityMultiplierAdapter.closeGate.selector;
     selectors[2] = IEquityMultiplierAdapter.scheduleHold.selector;
+    selectors[3] = IEquityMultiplierAdapter.hold.selector;
     _grantTargetRole(address(_adapter), selectors, ADAPTER_AGENT_ROLE, agent);
   }
 

@@ -143,7 +143,7 @@ contract AaveV4EquityAdapterAgent is BaseAaveV4EquityAgent {
       _canCallImmediately(address(this), adapter, IEquityMultiplierAdapter.scheduleHold.selector);
   }
 
-  /// @dev at is MIN_HOLD_NOTICE to MAX_HOLD_NOTICE ahead, and the hold lasts at most MAX_HOLD_DURATION
+  /// @dev at is at least MIN_HOLD_NOTICE ahead, and the hold lasts at most MAX_HOLD_DURATION
   function _holdTimesOk(
     address adapter,
     uint256 at,
@@ -153,20 +153,14 @@ contract AaveV4EquityAdapterAgent is BaseAaveV4EquityAgent {
       adapter,
       IEquityMultiplierAdapter.MIN_HOLD_NOTICE.selector
     );
-    (bool okMax, uint256 maxNotice) = _read(
-      adapter,
-      IEquityMultiplierAdapter.MAX_HOLD_NOTICE.selector
-    );
     (bool okDuration, uint256 maxDuration) = _read(
       adapter,
       IEquityMultiplierAdapter.MAX_HOLD_DURATION.selector
     );
     return
       okMin &&
-      okMax &&
       okDuration &&
       at >= block.timestamp + minNotice &&
-      at - block.timestamp <= maxNotice &&
       releaseAfter >= at &&
       releaseAfter - at <= maxDuration;
   }
@@ -189,7 +183,10 @@ contract AaveV4EquityAdapterAgent is BaseAaveV4EquityAgent {
   /// @dev No hold in force, or one in force with no held price yet
   function _canHold(address adapter) internal view returns (bool) {
     (bool ok, uint256[] memory hold) = _hold(adapter);
-    return ok && (hold[0] == 0 || block.timestamp < hold[0] || hold[3] == 0);
+    return
+      ok &&
+      (hold[0] == 0 || block.timestamp < hold[0] || hold[3] == 0) &&
+      _canCallImmediately(address(this), adapter, IEquityMultiplierAdapter.hold.selector);
   }
 
   function _gate(address adapter) internal view returns (bool, uint256[] memory) {
