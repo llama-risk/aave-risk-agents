@@ -25,10 +25,11 @@ contract AaveV4EquityAdapterAgent_Test is AaveV4EquityAgentTestBase('EquityAdapt
   }
 
   function _grantRoles(address agent, bool allowed) internal override {
-    bytes4[3] memory selectors = [
+    bytes4[4] memory selectors = [
       IEquityMultiplierAdapter.openGate.selector,
       IEquityMultiplierAdapter.closeGate.selector,
-      IEquityMultiplierAdapter.scheduleHold.selector
+      IEquityMultiplierAdapter.scheduleHold.selector,
+      IEquityMultiplierAdapter.hold.selector
     ];
     for (uint256 i = 0; i < selectors.length; i++) {
       _allow(agent, address(_adapter), selectors[i], allowed);
@@ -132,12 +133,6 @@ contract AaveV4EquityAdapterAgent_Test is AaveV4EquityAgentTestBase('EquityAdapt
     assertFalse(_valid(_openGate(STEP, block.timestamp + 1 days)));
   }
 
-  function test_scheduleHold_atMostSevenDaysAhead() public {
-    uint256 at = block.timestamp + 7 days;
-    assertFalse(_valid(_value(2, at + 1, at + 1, 2e18)));
-    assertTrue(_valid(_value(2, at, at, 2e18)));
-  }
-
   function test_release() public {
     _adapter.setHold(block.timestamp, block.timestamp + 8 hours, 2e18);
     assertFalse(_valid(_value(3, 0, 0, 0)));
@@ -173,6 +168,19 @@ contract AaveV4EquityAdapterAgent_Test is AaveV4EquityAgentTestBase('EquityAdapt
       abi.encode(block.timestamp, block.timestamp, 1e18, 180e8)
     );
     assertFalse(_valid(_value(4, 0, 0, 0)));
+  }
+
+  function test_hold_needsRole() public {
+    _adapter.setHoldTriggered(true);
+    _allow(
+      address(_adapterAgent),
+      address(_adapter),
+      IEquityMultiplierAdapter.hold.selector,
+      false
+    );
+    assertFalse(_valid(_value(4, 0, 0, 0)));
+    vm.expectRevert();
+    _adapter.hold();
   }
 
   function test_hold_bringsScheduledHoldForward() public {

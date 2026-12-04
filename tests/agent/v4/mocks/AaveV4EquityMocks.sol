@@ -22,7 +22,6 @@ contract EquityAdapterMock {
   uint256 public constant MAX_GATE_DURATION = 7 days;
   uint256 public constant MAX_HOLD_DURATION = 4 days;
   uint256 public constant MIN_HOLD_NOTICE = 24 hours;
-  uint256 public constant MAX_HOLD_NOTICE = 7 days;
 
   address public immutable authority;
   address public immutable TOKEN;
@@ -82,8 +81,7 @@ contract EquityAdapterMock {
       k != 0 &&
         releaseAfter >= at &&
         releaseAfter <= at + MAX_HOLD_DURATION &&
-        at >= block.timestamp + MIN_HOLD_NOTICE &&
-        at <= block.timestamp + MAX_HOLD_NOTICE,
+        at >= block.timestamp + MIN_HOLD_NOTICE,
       'InvalidHold'
     );
     scheduledHold = Hold(at, releaseAfter, k, 0);
@@ -96,7 +94,7 @@ contract EquityAdapterMock {
     scheduledHold.heldShare = uint256(latestAnswer);
   }
 
-  function hold() external {
+  function hold() external restricted {
     Hold memory h = scheduledHold;
     require(h.at == 0 || block.timestamp < h.at, 'HoldAlreadyScheduled');
     require(holdTriggered, 'HoldNotTriggered');
