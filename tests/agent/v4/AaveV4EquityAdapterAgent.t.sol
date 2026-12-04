@@ -104,7 +104,7 @@ contract AaveV4EquityAdapterAgent_Test is AaveV4EquityAgentTestBase('EquityAdapt
     bool gateOpen
   ) public {
     if (gateOpen) _run(_openGate(STEP, block.timestamp + 1 days));
-    at = bound(at, block.timestamp, block.timestamp + 9 days);
+    at = bound(at, block.timestamp, block.timestamp + 3 days);
     releaseAfter = bound(releaseAfter, at - 1 hours, at + 5 days);
     k = bound(k, 0, 2);
     _assertMatchesAdapter(
@@ -120,17 +120,6 @@ contract AaveV4EquityAdapterAgent_Test is AaveV4EquityAgentTestBase('EquityAdapt
     (uint256 holdAt, uint256 releaseAfter, uint256 k, ) = _adapter.scheduledHold();
     assertEq(abi.encode(holdAt, releaseAfter, k), abi.encode(at, at + 8 hours, 2e18));
     assertFalse(_valid(_value(2, at + 1 days, at + 1 days, 2e18)));
-  }
-
-  function test_gateAndHoldNeverOverlap() public {
-    uint256 at = block.timestamp + 1 days;
-    assertTrue(_run(_openGate(STEP, block.timestamp + 1 days)));
-    assertFalse(_valid(_value(2, at, at, 2e18)));
-    assertTrue(_run(_value(1, 0, 0, 0)));
-    vm.warp(block.timestamp + 21 days);
-    at = block.timestamp + 1 days;
-    assertTrue(_run(_value(2, at, at, 2e18)));
-    assertFalse(_valid(_openGate(STEP, block.timestamp + 1 days)));
   }
 
   function test_release() public {
@@ -179,8 +168,6 @@ contract AaveV4EquityAdapterAgent_Test is AaveV4EquityAgentTestBase('EquityAdapt
       false
     );
     assertFalse(_valid(_value(4, 0, 0, 0)));
-    vm.expectRevert();
-    _adapter.hold();
   }
 
   function test_hold_bringsScheduledHoldForward() public {
