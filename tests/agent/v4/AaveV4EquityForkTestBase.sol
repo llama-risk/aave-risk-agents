@@ -4,6 +4,7 @@ pragma solidity ^0.8.27;
 import {IEquityMultiplierAdapter} from '../../../src/contracts/dependencies/adapters/IEquityMultiplierAdapter.sol';
 import {IHub} from '../../../src/contracts/dependencies/v4/IHub.sol';
 import {ISpoke} from '../../../src/contracts/dependencies/v4/ISpoke.sol';
+import {ISpokeConfigurator} from '../../../src/contracts/dependencies/v4/ISpokeConfigurator.sol';
 import {AaveV4ForkTestBase, AaveV4BaseFork} from './AaveV4ForkTestBase.sol';
 import {EquityAdapterMock} from './mocks/AaveV4EquityMocks.sol';
 
@@ -13,6 +14,7 @@ abstract contract AaveV4EquityForkTestBase is AaveV4ForkTestBase {
   address internal constant CONFIGURATOR = AaveV4BaseFork.SPOKE_CONFIGURATOR;
   address internal constant NVDA = AaveV4BaseFork.NVDAc;
   uint64 internal constant ADAPTER_AGENT_ROLE = 7000;
+  uint16 internal constant NVDA_CF = 70_00;
 
   EquityAdapterMock internal _adapter;
   uint256 internal _reserveId;
@@ -43,6 +45,11 @@ abstract contract AaveV4EquityForkTestBase is AaveV4ForkTestBase {
     _grantTargetRole(address(_adapter), selectors, ADAPTER_AGENT_ROLE, agent);
   }
 
+  function _grantSuspendRoles(address agent) internal {
+    _grantRole(CONFIGURATOR, ISpokeConfigurator.addCollateralFactor.selector, agent);
+    _grantRole(CONFIGURATOR, ISpokeConfigurator.updateCollateralFactor.selector, agent);
+  }
+
   function _send(
     uint256 agentId,
     string memory updateType,
@@ -50,5 +57,13 @@ abstract contract AaveV4EquityForkTestBase is AaveV4ForkTestBase {
   ) internal returns (bool) {
     _publish(updateType, HUB, SPOKE, NVDA, value);
     return _checkAndExecute(agentId);
+  }
+
+  function _latestKey() internal view returns (uint32) {
+    return ISpoke(SPOKE).getReserve(_reserveId).dynamicConfigKey;
+  }
+
+  function _cf(uint32 key) internal view returns (uint16) {
+    return ISpoke(SPOKE).getDynamicReserveConfig(_reserveId, key).collateralFactor;
   }
 }
