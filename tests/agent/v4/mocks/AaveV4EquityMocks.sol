@@ -30,6 +30,7 @@ contract EquityAdapterMock {
   Gate public gate;
   Hold public scheduledHold;
   bool public releaseReverts;
+  bool public holdTriggered;
   bool internal _released;
 
   constructor(address authority_, address token) {
@@ -89,6 +90,19 @@ contract EquityAdapterMock {
     require(block.timestamp >= scheduledHold.at, 'TooEarly');
     require(scheduledHold.heldShare == 0, 'AlreadySnapshotted');
     scheduledHold.heldShare = uint256(latestAnswer);
+  }
+
+  function hold() external {
+    Hold memory h = scheduledHold;
+    require(h.at == 0 || block.timestamp < h.at, 'HoldAlreadyScheduled');
+    require(holdTriggered, 'HoldNotTriggered');
+    if (h.at == 0) h = Hold(0, block.timestamp, 1e18, 0);
+    scheduledHold = Hold(block.timestamp, h.releaseAfter, h.k, uint256(latestAnswer));
+    _released = false;
+  }
+
+  function setHoldTriggered(bool triggered) external {
+    holdTriggered = triggered;
   }
 
   function release() external {
