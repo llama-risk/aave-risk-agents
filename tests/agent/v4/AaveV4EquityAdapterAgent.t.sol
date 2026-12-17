@@ -104,7 +104,7 @@ contract AaveV4EquityAdapterAgent_Test is AaveV4EquityAgentTestBase('EquityAdapt
     bool gateOpen
   ) public {
     if (gateOpen) _run(_openGate(STEP, block.timestamp + 1 days));
-    at = bound(at, block.timestamp, block.timestamp + 3 days);
+    at = bound(at, block.timestamp, block.timestamp + 4 days);
     releaseAfter = bound(releaseAfter, at - 1 hours, at + 5 days);
     k = bound(k, 0, 2);
     _assertMatchesAdapter(
@@ -128,24 +128,25 @@ contract AaveV4EquityAdapterAgent_Test is AaveV4EquityAgentTestBase('EquityAdapt
 
     vm.warp(block.timestamp + 8 hours);
     assertTrue(_run(_value(3, 0, 0, 0)));
-    (, bool released) = _adapter.holdStatus();
-    assertTrue(released);
+    (uint256 at, , , ) = _adapter.scheduledHold();
+    assertEq(at, 0);
     assertFalse(_valid(_value(3, 0, 0, 0)));
   }
 
-  function test_release_failureEmitsReleaseFailed() public {
-    _adapter.setHold(block.timestamp, block.timestamp, 2e18);
-    _adapter.setReleaseReverts(true);
+  function test_release_staysPendingUntilCheckPasses() public {
+    _adapter.setHold(block.timestamp, block.timestamp + 8 hours, 2e18);
     _publish(_value(3, 0, 0, 0));
+    assertFalse(_checkAndPerformAutomation(_agentId));
 
-    vm.expectEmit(address(_adapterAgent));
-    emit AaveV4EquityAdapterAgent.ReleaseFailed(
-      address(_adapter),
-      abi.encodeWithSignature('Error(string)', 'PriceOutsideBand')
-    );
+    vm.warp(block.timestamp + 8 hours);
+    _adapter.setReleaseReverts(true);
+    assertFalse(_checkAndPerformAutomation(_agentId));
+
+    // the same update runs once the adapter's check passes
+    _adapter.setReleaseReverts(false);
     assertTrue(_checkAndPerformAutomation(_agentId));
     (uint256 at, , , ) = _adapter.scheduledHold();
-    assertEq(at, block.timestamp);
+    assertEq(at, 0);
   }
 
   function test_hold_startsHold() public {
@@ -170,10 +171,16 @@ contract AaveV4EquityAdapterAgent_Test is AaveV4EquityAgentTestBase('EquityAdapt
     assertFalse(_valid(_value(4, 0, 0, 0)));
   }
 
-  function test_hold_neverBringsScheduledHoldForward() public {
+  function test_hold_bringsScheduledHoldForward() public {
     _adapter.setHold(block.timestamp + 1 days, block.timestamp + 2 days, 2e18);
-    _adapter.setHoldTriggered(true);
     assertFalse(_valid(_value(4, 0, 0, 0)));
+    _adapter.setHoldTriggered(true);
+    assertTrue(_run(_value(4, 0, 0, 0)));
+    (uint256 at, uint256 releaseAfter, uint256 k, uint256 heldShare) = _adapter.scheduledHold();
+    assertEq(
+      abi.encode(at, releaseAfter, k, heldShare),
+      abi.encode(block.timestamp, block.timestamp + 2 days, 2e18, 180e8)
+    );
   }
 
   function test_hold_snapshotsHoldInForce() public {
@@ -184,16 +191,19 @@ contract AaveV4EquityAdapterAgent_Test is AaveV4EquityAgentTestBase('EquityAdapt
     assertFalse(_valid(_value(4, 0, 0, 0)));
   }
 
-  function test_hold_failureEmitsHoldFailed() public {
+  function test_hold_staysPendingUntilTriggered() public {
     _publish(_value(4, 0, 0, 0));
-    vm.expectEmit(address(_adapterAgent));
-    emit AaveV4EquityAdapterAgent.HoldFailed(
-      address(_adapter),
-      abi.encodeWithSignature('Error(string)', 'HoldNotTriggered')
-    );
+    assertFalse(_checkAndPerformAutomation(_agentId));
+    _adapter.setHoldTriggered(true);
     assertTrue(_checkAndPerformAutomation(_agentId));
     (uint256 at, , , ) = _adapter.scheduledHold();
-    assertEq(at, 0);
+    assertEq(at, block.timestamp);
+  }
+
+  function test_closeGate_notWhileHolding() public {
+    _run(_openGate(STEP, block.timestamp + 3 days));
+    _adapter.setHold(block.timestamp, block.timestamp + 8 hours, 2e18);
+    assertFalse(_valid(_value(1, 0, 0, 0)));
   }
 
   function _assertMatchesAdapter(bytes memory value, bytes memory call) internal {

@@ -43,4 +43,15 @@ contract AaveV4EquitySuspendAgent_BaseForkTest is AaveV4EquityForkTestBase('Equi
     vm.prank(user);
     ISpokeUser(SPOKE).borrow(usdc, 100e6, user);
   }
+
+  function test_refusedRestore_expiresBeforeTheHoldEnds() public {
+    assertTrue(_send(_agentId, 'EquitySuspendUpdate', abi.encode(uint256(1))));
+    _adapter.setHold(block.timestamp + 1 days, block.timestamp + 1 days, 2e18);
+    assertFalse(_send(_agentId, 'EquitySuspendUpdate', abi.encode(uint256(0))));
+
+    vm.warp(block.timestamp + 5 minutes + 1);
+    _adapter.cancelHold();
+    assertFalse(_checkAndExecute(_agentId));
+    assertEq(_cf(_latestKey()), 0);
+  }
 }

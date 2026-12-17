@@ -40,13 +40,12 @@ abstract contract BaseAaveV4EquityAgent is BaseAaveV4Agent {
     return (true, reserveId, adapter);
   }
 
-  function _holdStatus(address adapter) internal view returns (bool, bool holding, bool released) {
-    (bool ok, uint256[] memory words) = _staticcallWords(
+  function _holding(address adapter) internal view returns (bool, bool holding) {
+    (bool ok, uint256 word) = _staticcallWord(
       adapter,
-      abi.encodeCall(IEquityMultiplierAdapter.holdStatus, ()),
-      2
+      abi.encodeCall(IEquityMultiplierAdapter.holding, ())
     );
-    if (!ok || words[0] > 1 || words[1] > 1) return (false, false, false);
-    return (true, words[0] == 1, words[1] == 1);
+    if (!ok || word > 1) return (false, false);
+    return (true, word == 1);
   }
 }

@@ -12,8 +12,9 @@ import {IEquityMultiplierAdapter} from '../../dependencies/adapters/IEquityMulti
  * @notice Opens and closes dividend gates and schedules, starts and releases split holds on the reserve's
  *         EquityMultiplierAdapter. The update value is abi.encode(action, p0, p1, p2):
  *         OPEN_GATE(step, expiresAt), CLOSE_GATE, SCHEDULE_HOLD(at, releaseAfter, k), RELEASE, HOLD.
- *         HOLD starts a hold now, or snapshots the held price of one that started without it.
- *         Validation mirrors the adapter's own checks. A failed release or hold emits ReleaseFailed or HoldFailed.
+ *         HOLD starts a hold now, brings a scheduled one forward, or snapshots the held price of one
+ *         that started without it. An update is valid only if the adapter's check view for the action
+ *         passes, so one that would fail stays pending until it passes or expires.
  */
 contract AaveV4EquityAdapterAgent is BaseAaveV4EquityAgent {
   uint256 public constant OPEN_GATE = 0;
@@ -21,9 +22,6 @@ contract AaveV4EquityAdapterAgent is BaseAaveV4EquityAgent {
   uint256 public constant SCHEDULE_HOLD = 2;
   uint256 public constant RELEASE = 3;
   uint256 public constant HOLD = 4;
-
-  event ReleaseFailed(address indexed adapter, bytes reason);
-  event HoldFailed(address indexed adapter, bytes reason);
 
   constructor(
     address agentHub,
@@ -46,11 +44,41 @@ contract AaveV4EquityAdapterAgent is BaseAaveV4EquityAgent {
     (bool ok, , address adapter) = _adapter(market);
     if (!ok) return false;
 
-    if (action == OPEN_GATE) return _canOpenGate(adapter, p0, p1);
-    if (action == CLOSE_GATE) return _canCloseGate(adapter);
-    if (action == SCHEDULE_HOLD) return _canScheduleHold(adapter, p0, p1, p2);
-    if (action == RELEASE) return _canRelease(adapter);
-    if (action == HOLD) return _canHold(adapter);
+    if (action == OPEN_GATE) {
+      return
+        p1 <= type(uint64).max &&
+        _passes(
+          adapter,
+          abi.encodeCall(IEquityMultiplierAdapter.checkOpenGate, (p0, uint64(p1)))
+        ) &&
+        _canCall(adapter, IEquityMultiplierAdapter.openGate.selector);
+    }
+    if (action == CLOSE_GATE) {
+      return
+        _passes(adapter, abi.encodeCall(IEquityMultiplierAdapter.checkCloseGate, ())) &&
+        (_gateExpired(adapter) || _canCall(adapter, IEquityMultiplierAdapter.closeGate.selector));
+    }
+    if (action == SCHEDULE_HOLD) {
+      return
+        p0 <= type(uint64).max &&
+        p1 <= type(uint64).max &&
+        _passes(
+          adapter,
+          abi.encodeCall(IEquityMultiplierAdapter.checkScheduleHold, (uint64(p0), uint64(p1), p2))
+        ) &&
+        _canCall(adapter, IEquityMultiplierAdapter.scheduleHold.selector);
+    }
+    if (action == RELEASE) {
+      return _passes(adapter, abi.encodeCall(IEquityMultiplierAdapter.checkRelease, ()));
+    }
+    if (action == HOLD) {
+      if (_needsSnapshot(adapter)) {
+        return _passes(adapter, abi.encodeCall(IEquityMultiplierAdapter.checkSnapshotHold, ()));
+      }
+      return
+        _passes(adapter, abi.encodeCall(IEquityMultiplierAdapter.checkHold, ())) &&
+        _canCall(adapter, IEquityMultiplierAdapter.hold.selector);
+    }
     return false;
   }
 
@@ -69,127 +97,37 @@ contract AaveV4EquityAdapterAgent is BaseAaveV4EquityAgent {
     IEquityMultiplierAdapter equityAdapter = IEquityMultiplierAdapter(adapter);
 
     if (action == OPEN_GATE) equityAdapter.openGate(p0, uint64(p1));
-    if (action == CLOSE_GATE) equityAdapter.closeGate();
-    if (action == SCHEDULE_HOLD) equityAdapter.scheduleHold(uint64(p0), uint64(p1), p2);
-    if (action == RELEASE) {
-      // the adapter's issuer and price band checks decide whether the hold can end
-      try equityAdapter.release() {} catch (bytes memory reason) {
-        emit ReleaseFailed(adapter, reason);
-      }
-    }
-    if (action == HOLD) {
-      // a hold in force only needs its snapshot
-      (, uint256[] memory hold) = _hold(adapter);
-      if (hold[0] != 0 && block.timestamp >= hold[0]) {
-        try equityAdapter.snapshotHold() {} catch (bytes memory reason) {
-          emit HoldFailed(adapter, reason);
-        }
-      } else {
-        try equityAdapter.hold() {} catch (bytes memory reason) {
-          emit HoldFailed(adapter, reason);
-        }
-      }
-    }
+    else if (action == CLOSE_GATE) equityAdapter.closeGate();
+    else if (action == SCHEDULE_HOLD) equityAdapter.scheduleHold(uint64(p0), uint64(p1), p2);
+    else if (action == RELEASE) equityAdapter.release();
+    else if (_needsSnapshot(adapter)) equityAdapter.snapshotHold();
+    else equityAdapter.hold();
   }
 
-  function _canOpenGate(
-    address adapter,
-    uint256 step,
-    uint256 expiresAt
-  ) internal view returns (bool) {
-    (bool ok, uint256[] memory gate) = _gate(adapter);
-    (bool okStep, uint256 maxStep) = _read(adapter, IEquityMultiplierAdapter.MAX_STEP.selector);
-    (bool okDuration, uint256 maxDuration) = _read(
+  function _passes(address adapter, bytes memory check) internal view returns (bool ok) {
+    (ok, ) = adapter.staticcall(check);
+  }
+
+  function _canCall(address adapter, bytes4 selector) internal view returns (bool) {
+    return _canCallImmediately(address(this), adapter, selector);
+  }
+
+  function _gateExpired(address adapter) internal view returns (bool) {
+    (bool ok, uint256[] memory gate) = _staticcallWords(
       adapter,
-      IEquityMultiplierAdapter.MAX_GATE_DURATION.selector
+      abi.encodeCall(IEquityMultiplierAdapter.gate, ()),
+      3
     );
-    (bool okGap, uint256 gap) = _read(adapter, IEquityMultiplierAdapter.MIN_GATE_GAP.selector);
-    return
-      ok &&
-      okStep &&
-      okDuration &&
-      okGap &&
-      gate[2] == 0 &&
-      _noHold(adapter) &&
-      step != 0 &&
-      step <= maxStep &&
-      expiresAt > block.timestamp &&
-      expiresAt - block.timestamp <= maxDuration &&
-      (gate[1] == 0 || block.timestamp >= gate[1] + gap) &&
-      _canCallImmediately(address(this), adapter, IEquityMultiplierAdapter.openGate.selector);
+    return ok && gate[2] != 0 && block.timestamp >= gate[2];
   }
 
-  function _canCloseGate(address adapter) internal view returns (bool) {
-    (bool ok, uint256[] memory gate) = _gate(adapter);
-    return
-      ok &&
-      gate[2] != 0 &&
-      (block.timestamp >= gate[2] ||
-        _canCallImmediately(address(this), adapter, IEquityMultiplierAdapter.closeGate.selector));
-  }
-
-  function _canScheduleHold(
-    address adapter,
-    uint256 at,
-    uint256 releaseAfter,
-    uint256 k
-  ) internal view returns (bool) {
-    (bool ok, uint256[] memory hold) = _hold(adapter);
-    (bool okNotice, uint256 notice) = _read(
+  /// @dev A hold in force with no held price cached yet
+  function _needsSnapshot(address adapter) internal view returns (bool) {
+    (bool ok, uint256[] memory hold) = _staticcallWords(
       adapter,
-      IEquityMultiplierAdapter.MIN_HOLD_NOTICE.selector
+      abi.encodeCall(IEquityMultiplierAdapter.scheduledHold, ()),
+      4
     );
-    (bool okDelay, uint256 maxDelay) = _read(
-      adapter,
-      IEquityMultiplierAdapter.MAX_RELEASE_DELAY.selector
-    );
-    return
-      ok &&
-      okNotice &&
-      okDelay &&
-      hold[0] == 0 &&
-      _noGate(adapter) &&
-      k != 0 &&
-      releaseAfter <= type(uint64).max &&
-      at >= block.timestamp + notice &&
-      releaseAfter >= at &&
-      releaseAfter - at <= maxDelay &&
-      _canCallImmediately(address(this), adapter, IEquityMultiplierAdapter.scheduleHold.selector);
-  }
-
-  function _noGate(address adapter) internal view returns (bool) {
-    (bool ok, uint256[] memory gate) = _gate(adapter);
-    return ok && gate[2] == 0;
-  }
-
-  function _noHold(address adapter) internal view returns (bool) {
-    (bool ok, uint256[] memory hold) = _hold(adapter);
-    return ok && hold[0] == 0;
-  }
-
-  function _canRelease(address adapter) internal view returns (bool) {
-    (bool ok, uint256[] memory hold) = _hold(adapter);
-    return ok && hold[0] != 0 && block.timestamp >= hold[1];
-  }
-
-  /// @dev No hold scheduled, or one in force with no held price yet. Never brings a scheduled hold forward
-  function _canHold(address adapter) internal view returns (bool) {
-    (bool ok, uint256[] memory hold) = _hold(adapter);
-    return
-      ok &&
-      (hold[0] == 0 || (block.timestamp >= hold[0] && hold[3] == 0)) &&
-      _canCallImmediately(address(this), adapter, IEquityMultiplierAdapter.hold.selector);
-  }
-
-  function _gate(address adapter) internal view returns (bool, uint256[] memory) {
-    return _staticcallWords(adapter, abi.encodeCall(IEquityMultiplierAdapter.gate, ()), 3);
-  }
-
-  function _hold(address adapter) internal view returns (bool, uint256[] memory) {
-    return _staticcallWords(adapter, abi.encodeCall(IEquityMultiplierAdapter.scheduledHold, ()), 4);
-  }
-
-  function _read(address adapter, bytes4 selector) internal view returns (bool, uint256) {
-    return _staticcallWord(adapter, abi.encodeWithSelector(selector));
+    return ok && hold[0] != 0 && block.timestamp >= hold[0] && hold[3] == 0;
   }
 }
