@@ -67,11 +67,12 @@ contract AaveV4EquityPauseAgent_BaseForkTest is AaveV4EquityForkTestBase('Equity
 
     vm.warp(at + 8 hours);
     assertTrue(_send(_adapterAgentId, 'EquityAdapterUpdate', abi.encode(3, 0, 0, 0)));
-    (bool holding, bool released) = _adapter.holdStatus();
-    assertTrue(released && !holding);
+    assertFalse(_adapter.holding());
 
-    assertTrue(_checkAndExecute(_agentId));
-    assertTrue(_checkAndExecute(_suspendAgentId));
+    // the refused updates expired, the workflow asks again
+    assertFalse(_checkAndExecute(_agentId));
+    assertTrue(_send(_agentId, 'EquityPauseUpdate', abi.encode(uint256(0))));
+    assertTrue(_send(_suspendAgentId, 'EquitySuspendUpdate', abi.encode(uint256(0))));
     assertFalse(ISpoke(SPOKE).getReserveConfig(_reserveId).paused);
     assertEq(_cf(_latestKey()), NVDA_CF);
   }

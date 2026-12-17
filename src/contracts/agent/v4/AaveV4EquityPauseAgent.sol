@@ -11,13 +11,18 @@ import {ISpokeConfigurator} from '../../dependencies/v4/ISpokeConfigurator.sol';
 /**
  * @title AaveV4EquityPauseAgent
  * @author LlamaRisk
- * @notice Pauses a tokenized equity reserve for a split hold and unpauses it after the release.
+ * @notice Pauses a tokenized equity reserve for a split hold and unpauses it once the hold ends.
  *         The update value is abi.encode(uint256(1)) to pause and abi.encode(uint256(0)) to
- *         unpause. Pause is valid only while the adapter is holding and also snapshots the held
- *         price. Unpause is valid only for the agent's own pause, once the hold was released.
+ *         unpause. Pause is valid only while the adapter is holding and the reserve isn't paused,
+ *         and also snapshots the held price. Unpause is valid only for the agent's own pause, once
+ *         no hold is in force (released or cancelled), and within UNPAUSE_WINDOW of the pause.
+ *         Past that, or after someone else unpaused it, a pause is never treated as the agent's.
  */
 contract AaveV4EquityPauseAgent is BaseAaveV4EquityAgent {
-  mapping(address market => bool) public pausedByAgent;
+  /// @notice A hold can be released from at most 4 days after it starts
+  uint256 public constant UNPAUSE_WINDOW = 5 days;
+
+  mapping(address market => uint256) public pausedAt;
 
   constructor(
     address agentHub,
@@ -33,7 +38,7 @@ contract AaveV4EquityPauseAgent is BaseAaveV4EquityAgent {
     ISpoke.ReserveConfig memory config;
     if (ok) (ok, config) = _reserveConfig(spoke, reserveId);
     if (!ok || config.paused) revert ReserveStillPaused();
-    delete pausedByAgent[marketId(hub, spoke, asset)];
+    delete pausedAt[marketId(hub, spoke, asset)];
   }
 
   function _validateUpdate(
@@ -52,8 +57,7 @@ contract AaveV4EquityPauseAgent is BaseAaveV4EquityAgent {
       return false;
     }
     bool holding;
-    bool released;
-    (ok, holding, released) = _holdStatus(adapter);
+    (ok, holding) = _holding(adapter);
     if (!ok) return false;
     ISpoke.ReserveConfig memory config;
     (ok, config) = _reserveConfig(market.spoke, reserveId);
@@ -63,11 +67,12 @@ contract AaveV4EquityPauseAgent is BaseAaveV4EquityAgent {
       return
         holding && !config.paused && _canCallConfigurator(ISpokeConfigurator.pauseReserve.selector);
     }
+    uint256 since = pausedAt[update.market];
     return
-      pausedByAgent[update.market] &&
+      since != 0 &&
+      block.timestamp <= since + UNPAUSE_WINDOW &&
       config.paused &&
       !holding &&
-      released &&
       _canCallConfigurator(ISpokeConfigurator.updatePaused.selector);
   }
 
@@ -82,12 +87,12 @@ contract AaveV4EquityPauseAgent is BaseAaveV4EquityAgent {
 
     if (uint256(bytes32(value)) == 1) {
       ISpokeConfigurator(CONFIGURATOR).pauseReserve(market.spoke, reserveId);
-      pausedByAgent[update.market] = true;
+      pausedAt[update.market] = block.timestamp;
       // caches the held price at the hold start, a no-op if already cached
       try IEquityMultiplierAdapter(adapter).snapshotHold() {} catch {}
     } else {
       ISpokeConfigurator(CONFIGURATOR).updatePaused(market.spoke, reserveId, false);
-      delete pausedByAgent[update.market];
+      delete pausedAt[update.market];
     }
   }
 }

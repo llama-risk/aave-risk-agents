@@ -39,7 +39,7 @@ contract AaveV4EquityPauseAgent_Test is AaveV4EquityAgentTestBase('EquityPauseUp
     vm.warp(block.timestamp + 1 hours);
     assertTrue(_run(PAUSE));
     assertTrue(_paused());
-    assertTrue(_pauseAgent.pausedByAgent(_market));
+    assertEq(_pauseAgent.pausedAt(_market), block.timestamp);
     (, , , uint256 heldShare) = _adapter.scheduledHold();
     assertEq(heldShare, 180e8);
     assertFalse(_valid(PAUSE));
@@ -53,14 +53,29 @@ contract AaveV4EquityPauseAgent_Test is AaveV4EquityAgentTestBase('EquityPauseUp
     _adapter.release();
     assertTrue(_run(UNPAUSE));
     assertFalse(_paused());
-    assertFalse(_pauseAgent.pausedByAgent(_market));
+    assertEq(_pauseAgent.pausedAt(_market), 0);
     assertFalse(_valid(UNPAUSE));
   }
 
-  function test_unpause_invalidWithoutRelease() public {
+  function test_unpause_afterCancel() public {
+    _run(_validValue());
+    _adapter.cancelHold();
+    assertTrue(_run(UNPAUSE));
+    assertFalse(_paused());
+  }
+
+  function test_unpause_invalidWhileHolding() public {
     _run(_validValue());
     _adapter.setHold(block.timestamp - 4 days, block.timestamp - 4 days, 2e18);
     assertFalse(_valid(UNPAUSE));
+  }
+
+  function test_unpause_onlyWithinWindow() public {
+    _run(_validValue());
+    vm.warp(block.timestamp + 5 days + 1);
+    _adapter.cancelHold();
+    assertFalse(_valid(UNPAUSE));
+    assertTrue(_paused());
   }
 
   function test_unpause_onlyOwnPause() public {
@@ -77,7 +92,7 @@ contract AaveV4EquityPauseAgent_Test is AaveV4EquityAgentTestBase('EquityPauseUp
 
     _configurator.updatePaused(address(_spoke), RESERVE_ID, false);
     _pauseAgent.sync(address(_hub), address(_spoke), ASSET);
-    assertFalse(_pauseAgent.pausedByAgent(_market));
+    assertEq(_pauseAgent.pausedAt(_market), 0);
 
     _configurator.pauseReserve(address(_spoke), RESERVE_ID);
     vm.warp(block.timestamp + 8 hours);
@@ -87,7 +102,7 @@ contract AaveV4EquityPauseAgent_Test is AaveV4EquityAgentTestBase('EquityPauseUp
 
   function test_invalidWhenReadsFail() public {
     bytes memory value = _validValue();
-    vm.mockCall(address(_adapter), abi.encodeCall(_adapter.holdStatus, ()), abi.encode(2, 0));
+    vm.mockCall(address(_adapter), abi.encodeCall(_adapter.holding, ()), abi.encode(2));
     assertFalse(_valid(value));
     vm.clearMockedCalls();
     vm.mockCallRevert(
