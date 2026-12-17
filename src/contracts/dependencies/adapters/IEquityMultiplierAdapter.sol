@@ -3,16 +3,6 @@ pragma solidity ^0.8.0;
 
 /// @dev The part of the aave-price-feeds EquityMultiplierAdapter that the equity agents use.
 interface IEquityMultiplierAdapter {
-  function MAX_STEP() external view returns (uint256);
-
-  function MIN_GATE_GAP() external view returns (uint256);
-
-  function MAX_GATE_DURATION() external view returns (uint256);
-
-  function MAX_RELEASE_DELAY() external view returns (uint256);
-
-  function MIN_HOLD_NOTICE() external view returns (uint256);
-
   function TOKEN() external view returns (address);
 
   function gate() external view returns (uint256 step, uint256 openedAt, uint256 expiresAt);
@@ -22,7 +12,19 @@ interface IEquityMultiplierAdapter {
     view
     returns (uint256 at, uint256 releaseAfter, uint256 k, uint256 heldShare);
 
-  function holdStatus() external view returns (bool holding, bool released);
+  function holding() external view returns (bool);
+
+  function checkOpenGate(uint256 step, uint64 expiresAt) external view;
+
+  function checkCloseGate() external view;
+
+  function checkScheduleHold(uint64 at, uint64 releaseAfter, uint256 k) external view;
+
+  function checkHold() external view;
+
+  function checkSnapshotHold() external view returns (uint256 share);
+
+  function checkRelease() external view returns (uint256 m);
 
   function openGate(uint256 step, uint64 expiresAt) external;
 
