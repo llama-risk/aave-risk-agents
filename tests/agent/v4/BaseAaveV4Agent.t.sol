@@ -12,7 +12,7 @@ import {IHubConfigurator} from '../../../src/contracts/dependencies/v4/IHubConfi
 import {AaveV4AgentHarness} from './mocks/AaveV4AgentHarness.sol';
 import {AaveV4HubAgentHarness} from './mocks/AaveV4HubAgentHarness.sol';
 import {ISpoke} from '../../../src/contracts/dependencies/v4/ISpoke.sol';
-import {HubMock, RevertingHubMock, ShortReturnHubMock, LongReturnHubMock, DirtyBoolHubMock, RawReturnMock, SpokeMock, AccessManagerMock, ConfiguratorMock, HubConfiguratorMock, SpokeConfiguratorMock} from './mocks/AaveV4Mocks.sol';
+import {HubMock, RevertingHubMock, ShortReturnHubMock, LongReturnHubMock, DirtyBoolHubMock, RawReturnMock, SpokeMock, AccessManagerMock, ConfiguratorMock, HubConfiguratorMock, SpokeConfiguratorMock, ReserveSourceOracleMock} from './mocks/AaveV4Mocks.sol';
 
 contract BaseAaveV4Agent_Test is BaseAgentTest('CollateralRiskUpdate') {
   RangeValidationModule internal _rangeValidationModule;
@@ -475,6 +475,19 @@ contract BaseAaveV4Agent_Test is BaseAgentTest('CollateralRiskUpdate') {
       assertEq(read.maxLiquidationBonus, words[1]);
       assertEq(read.liquidationFee, words[2]);
     }
+  }
+
+  function test_reserveSource() public {
+    assertEq(_harness.reserveSource(address(_spoke), RESERVE_ID), address(0));
+
+    ReserveSourceOracleMock oracle = new ReserveSourceOracleMock();
+    oracle.setReserveSource(RESERVE_ID, address(0xC0DE));
+    _spoke.setOracle(address(oracle));
+    assertEq(_harness.reserveSource(address(_spoke), RESERVE_ID), address(0xC0DE));
+
+    _spoke.setOracle(address(new RevertingHubMock()));
+    assertEq(_harness.reserveSource(address(_spoke), RESERVE_ID), address(0));
+    assertEq(_harness.reserveSource(address(new RevertingHubMock()), RESERVE_ID), address(0));
   }
 
   function test_contains(address[] memory list, address item, uint256 index) public view {

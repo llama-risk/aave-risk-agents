@@ -8,6 +8,10 @@ import {AgentHub, IAgentHub, IRiskOracle} from 'chaos-agents/src/contracts/Agent
 import {IAgentConfigurator} from 'chaos-agents/src/interfaces/IAgentHub.sol';
 import {RangeValidationModule} from 'chaos-agents/src/contracts/modules/RangeValidationModule.sol';
 
+import {IHub} from '../../../src/contracts/dependencies/v4/IHub.sol';
+import {ISpoke} from '../../../src/contracts/dependencies/v4/ISpoke.sol';
+import {EquityTokenMock} from './mocks/AaveV4Mocks.sol';
+
 interface IAccessManagerLike {
   function getTargetFunctionRole(address target, bytes4 selector) external view returns (uint64);
 
@@ -24,6 +28,36 @@ interface IAccessManagerLike {
   function revokeRole(uint64 roleId, address account) external;
 
   function setTargetClosed(address target, bool closed) external;
+
+  function setTargetFunctionRole(
+    address target,
+    bytes4[] calldata selectors,
+    uint64 roleId
+  ) external;
+}
+
+interface IAaveOracleSourceAdmin {
+  function setReserveSource(uint256 reserveId, address source) external;
+}
+
+interface IHubLiquidity {
+  function getAssetLiquidity(uint256 assetId) external view returns (uint256);
+}
+
+interface ISpokeUser {
+  function supply(uint256 reserveId, uint256 amount, address onBehalfOf) external;
+
+  function borrow(uint256 reserveId, uint256 amount, address onBehalfOf) external;
+
+  function setUsingAsCollateral(
+    uint256 reserveId,
+    bool usingAsCollateral,
+    address onBehalfOf
+  ) external;
+}
+
+interface IVmEvmVersion {
+  function setEvmVersion(string calldata evm) external;
 }
 
 library AaveV4BaseFork {
@@ -91,24 +125,39 @@ abstract contract AaveV4ForkTestBase is Test {
     _rangeValidationModule = new RangeValidationModule();
     _agent = _deployAgent();
 
-    _agentId = _agentHub.registerAgent(
-      IAgentConfigurator.AgentRegistrationInput({
-        agentAddress: _agent,
-        riskOracle: address(_riskOracle),
-        admin: address(this),
-        agentContext: '',
-        isAgentEnabled: true,
-        isAgentPermissioned: false,
-        isMarketsFromAgentEnabled: false,
-        expirationPeriod: 1 days,
-        minimumDelay: 1 days,
-        updateType: _updateType,
-        allowedMarkets: _allowedMarkets(),
-        restrictedMarkets: new address[](0),
-        permissionedSenders: new address[](0)
-      })
-    );
+    _agentId = _registerAgent(_agent, _updateType);
     _postSetup();
+  }
+
+  function _minimumDelay() internal view virtual returns (uint256) {
+    return 1 days;
+  }
+
+  function _registerAgent(address agent, string memory updateType) internal returns (uint256) {
+    return
+      _agentHub.registerAgent(
+        IAgentConfigurator.AgentRegistrationInput({
+          agentAddress: agent,
+          riskOracle: address(_riskOracle),
+          admin: address(this),
+          agentContext: '',
+          isAgentEnabled: true,
+          isAgentPermissioned: false,
+          isMarketsFromAgentEnabled: false,
+          expirationPeriod: 1 days,
+          minimumDelay: _minimumDelay(),
+          updateType: updateType,
+          allowedMarkets: _allowedMarkets(),
+          restrictedMarkets: new address[](0),
+          permissionedSenders: new address[](0)
+        })
+      );
+  }
+
+  function _addAgent(address agent, string memory updateType) internal returns (uint256) {
+    vm.prank(_riskOracleOwner);
+    RiskOracle(address(_riskOracle)).addUpdateType(updateType);
+    return _registerAgent(agent, updateType);
   }
 
   function _marketId(address hub, address spoke, address asset) internal pure returns (address) {
@@ -121,16 +170,35 @@ abstract contract AaveV4ForkTestBase is Test {
     address asset,
     bytes memory value
   ) internal returns (IRiskOracle.RiskParameterUpdate memory) {
-    return _publishRaw(_marketId(hub, spoke, asset), abi.encode(hub, spoke, asset, value));
+    return _publish(_updateType, hub, spoke, asset, value);
+  }
+
+  function _publish(
+    string memory updateType,
+    address hub,
+    address spoke,
+    address asset,
+    bytes memory value
+  ) internal returns (IRiskOracle.RiskParameterUpdate memory) {
+    return
+      _publishRaw(updateType, _marketId(hub, spoke, asset), abi.encode(hub, spoke, asset, value));
   }
 
   function _publishRaw(
     address market,
     bytes memory newValue
   ) internal returns (IRiskOracle.RiskParameterUpdate memory) {
+    return _publishRaw(_updateType, market, newValue);
+  }
+
+  function _publishRaw(
+    string memory updateType,
+    address market,
+    bytes memory newValue
+  ) internal returns (IRiskOracle.RiskParameterUpdate memory) {
     vm.prank(_riskOracleOwner);
-    _riskOracle.publishRiskParameterUpdate('ref', newValue, _updateType, market, '');
-    return _riskOracle.getLatestUpdateByParameterAndMarket(_updateType, market);
+    _riskOracle.publishRiskParameterUpdate('ref', newValue, updateType, market, '');
+    return _riskOracle.getLatestUpdateByParameterAndMarket(updateType, market);
   }
 
   function _grantRole(address target, bytes4 selector, address account) internal returns (uint64) {
@@ -170,16 +238,64 @@ abstract contract AaveV4ForkTestBase is Test {
     assertTrue(roleId != 0 && roleId != type(uint64).max, 'selector not mapped');
   }
 
+  function _grantTargetRole(
+    address target,
+    bytes4[] memory selectors,
+    uint64 roleId,
+    address account
+  ) internal {
+    IAccessManagerLike accessManager = IAccessManagerLike(_accessManager());
+    vm.startPrank(accessManager.getRoleMember(0, 0));
+    accessManager.setTargetFunctionRole(target, selectors, roleId);
+    accessManager.grantRole(roleId, account, 0);
+    vm.stopPrank();
+  }
+
   function _check() internal view returns (bool, IAgentHub.ActionData[] memory) {
+    return _check(_agentId);
+  }
+
+  function _check(uint256 agentId) internal view returns (bool, IAgentHub.ActionData[] memory) {
     uint256[] memory agentIds = new uint256[](1);
-    agentIds[0] = _agentId;
+    agentIds[0] = agentId;
     return _agentHub.check(agentIds);
   }
 
   function _checkAndExecute() internal returns (bool) {
-    (bool shouldRun, IAgentHub.ActionData[] memory actions) = _check();
+    return _checkAndExecute(_agentId);
+  }
+
+  function _checkAndExecute(uint256 agentId) internal returns (bool) {
+    (bool shouldRun, IAgentHub.ActionData[] memory actions) = _check(agentId);
     if (shouldRun) _agentHub.execute(actions);
     return shouldRun;
+  }
+
+  function _setReserveSource(address spoke, uint256 reserveId, address source) internal {
+    address oracle = ISpoke(spoke).ORACLE();
+    vm.prank(spoke);
+    IAaveOracleSourceAdmin(oracle).setReserveSource(reserveId, source);
+  }
+
+  function _supplyCollateral(
+    address hub,
+    address spoke,
+    address asset,
+    address user,
+    uint256 amount
+  ) internal {
+    // v4 user flows need cancun, and revm cannot run the native equity tokens
+    IVmEvmVersion(address(vm)).setEvmVersion('cancun');
+    vm.etch(asset, address(new EquityTokenMock()).code);
+    uint256 assetId = IHub(hub).getAssetId(asset);
+    uint256 reserveId = ISpoke(spoke).getReserveId(hub, assetId);
+    EquityTokenMock(asset).mint(hub, IHubLiquidity(hub).getAssetLiquidity(assetId));
+    EquityTokenMock(asset).mint(user, amount);
+    vm.startPrank(user);
+    EquityTokenMock(asset).approve(spoke, amount);
+    ISpokeUser(spoke).supply(reserveId, amount, user);
+    ISpokeUser(spoke).setUsingAsCollateral(reserveId, true, user);
+    vm.stopPrank();
   }
 
   function _hasSelector(address target, bytes4 selector) internal view returns (bool) {
