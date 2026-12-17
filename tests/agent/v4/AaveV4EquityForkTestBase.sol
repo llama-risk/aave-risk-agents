@@ -30,6 +30,11 @@ abstract contract AaveV4EquityForkTestBase is AaveV4ForkTestBase {
     return 0;
   }
 
+  /// @dev Short, so an update the agent refused can't run long after the workflow stopped asking for it
+  function _expirationPeriod() internal pure override returns (uint256) {
+    return 5 minutes;
+  }
+
   function _postSetup() internal virtual override {
     _reserveId = ISpoke(SPOKE).getReserveId(HUB, IHub(HUB).getAssetId(NVDA));
     _adapter = new EquityAdapterMock(AaveV4BaseFork.ACCESS_MANAGER, NVDA);
