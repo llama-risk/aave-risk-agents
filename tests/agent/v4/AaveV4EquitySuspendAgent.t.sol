@@ -62,17 +62,40 @@ contract AaveV4EquitySuspendAgent_Test is AaveV4EquityAgentTestBase('EquitySuspe
     assertFalse(_valid(RESTORE));
   }
 
-  function test_newGovernanceKey_endsSuspension() public {
+  function test_restore_afterGovernanceKey_restoresAgentKey() public {
     _run(SUSPEND);
     _configurator.addCollateralFactor(address(_spoke), RESERVE_ID, 50_00);
-    assertFalse(_valid(RESTORE));
 
-    // the agent can suspend again on top of the new key
+    assertTrue(_run(RESTORE));
+    assertEq(_config(1).collateralFactor, CF);
+    assertEq(_config(2).collateralFactor, 50_00);
+    assertEq(_spoke.getReserve(RESERVE_ID).dynamicConfigKey, 2);
+    assertEq(_suspension(), abi.encode(uint32(0), uint32(0)));
+    assertFalse(_valid(RESTORE));
+  }
+
+  function test_suspendAgain_afterGovernanceKey_restoresAgentKeyFirst() public {
+    _run(SUSPEND);
+    _configurator.addCollateralFactor(address(_spoke), RESERVE_ID, 50_00);
+
     assertTrue(_run(SUSPEND));
+    assertEq(_config(1).collateralFactor, CF);
     assertEq(_spoke.getReserve(RESERVE_ID).dynamicConfigKey, 3);
+    assertEq(_config(3).collateralFactor, 0);
     assertEq(_suspension(), abi.encode(uint32(3), uint32(2)));
+
     assertTrue(_run(RESTORE));
     assertEq(_config(3).collateralFactor, 50_00);
+  }
+
+  function test_afterGovernanceKey_blockedWhileHoldScheduled() public {
+    _run(SUSPEND);
+    _configurator.addCollateralFactor(address(_spoke), RESERVE_ID, 50_00);
+    _adapter.setHold(block.timestamp + 1 days, block.timestamp + 1 days + 8 hours, 2e18);
+
+    // suspending again would leave the agent's key at 0, so it waits for the restore
+    assertFalse(_valid(SUSPEND));
+    assertFalse(_valid(RESTORE));
   }
 
   function test_restore_invalidWhenReplacedCfIsZero() public {

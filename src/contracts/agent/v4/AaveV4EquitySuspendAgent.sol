@@ -12,11 +12,12 @@ import {ISpokeConfigurator} from '../../dependencies/v4/ISpokeConfigurator.sol';
  * @title AaveV4EquitySuspendAgent
  * @author LlamaRisk
  * @notice Stops new borrowing against a tokenized equity and restores it. The update value is
- *         abi.encode(uint256(1)) to suspend and abi.encode(uint256(0)) to restore. Both read the
- *         reserve's latest key, not the agent's record. Suspend is valid while the latest key has a
- *         non-zero collateral factor, and adds a key with collateral factor 0. Restore is valid while
- *         that key is still the latest at 0, and writes the replaced key's current collateral factor
- *         onto it. It is invalid while the adapter has a hold scheduled or in force.
+ *         abi.encode(uint256(1)) to suspend and abi.encode(uint256(0)) to restore. Suspend is valid
+ *         while the reserve's latest key has a non-zero collateral factor, and adds a key with
+ *         collateral factor 0. Restore is valid while the agent's key is still at 0, even once
+ *         governance has added a newer key, and writes the replaced key's current collateral factor
+ *         onto it. A suspend that finds the agent's earlier key still at 0 restores it first, so no
+ *         key is left at 0. Restoring is invalid while the adapter has a hold scheduled or in force.
  */
 contract AaveV4EquitySuspendAgent is BaseAaveV4EquityAgent {
   struct Suspension {
@@ -43,38 +44,53 @@ contract AaveV4EquitySuspendAgent is BaseAaveV4EquityAgent {
     if (!ok) return false;
     (bool listed, uint256 reserveId, address adapter) = _adapter(market);
     if (!listed) return false;
-    (
-      bool read,
-      uint32 key,
-      ISpoke.DynamicReserveConfig memory config
-    ) = _latestDynamicReserveConfig(market.spoke, reserveId);
+    (bool read, , ISpoke.DynamicReserveConfig memory config) = _latestDynamicReserveConfig(
+      market.spoke,
+      reserveId
+    );
     if (!read) return false;
 
+    Suspension memory suspension = suspensions[update.market];
+    bool suspended = _isSuspended(market.spoke, reserveId, suspension);
     if (suspend == 1) {
       return
         config.collateralFactor != 0 &&
+        (!suspended || _canRestore(market.spoke, reserveId, adapter, suspension)) &&
         _canCallConfigurator(ISpokeConfigurator.addCollateralFactor.selector) &&
         _configuratorCanCall(market.spoke, ISpoke.addDynamicReserveConfig.selector);
     }
-
-    Suspension memory suspension = suspensions[update.market];
-    return
-      suspension.key != 0 &&
-      suspension.key == key &&
-      config.collateralFactor == 0 &&
-      _replacedCf(market.spoke, reserveId, suspension.replacedKey) != 0 &&
-      _noHold(adapter) &&
-      _canCallConfigurator(ISpokeConfigurator.updateCollateralFactor.selector) &&
-      _configuratorCanCall(market.spoke, ISpoke.updateDynamicReserveConfig.selector);
+    return suspended && _canRestore(market.spoke, reserveId, adapter, suspension);
   }
 
-  function _replacedCf(
+  /// @dev The agent's key is still at collateral factor 0, whether or not it is the latest
+  function _isSuspended(
+    address spoke,
+    uint256 reserveId,
+    Suspension memory suspension
+  ) internal view returns (bool) {
+    return suspension.key != 0 && _collateralFactor(spoke, reserveId, suspension.key) == 0;
+  }
+
+  function _canRestore(
+    address spoke,
+    uint256 reserveId,
+    address adapter,
+    Suspension memory suspension
+  ) internal view returns (bool) {
+    return
+      _collateralFactor(spoke, reserveId, suspension.replacedKey) != 0 &&
+      _noHold(adapter) &&
+      _canCallConfigurator(ISpokeConfigurator.updateCollateralFactor.selector) &&
+      _configuratorCanCall(spoke, ISpoke.updateDynamicReserveConfig.selector);
+  }
+
+  function _collateralFactor(
     address spoke,
     uint256 reserveId,
     uint32 key
   ) internal view returns (uint16) {
-    (, ISpoke.DynamicReserveConfig memory replaced) = _dynamicReserveConfig(spoke, reserveId, key);
-    return replaced.collateralFactor;
+    (, ISpoke.DynamicReserveConfig memory config) = _dynamicReserveConfig(spoke, reserveId, key);
+    return config.collateralFactor;
   }
 
   /// @dev No hold scheduled or in force
@@ -96,20 +112,21 @@ contract AaveV4EquitySuspendAgent is BaseAaveV4EquityAgent {
   ) internal override {
     (, uint256 reserveId, ) = _adapter(market);
 
+    Suspension memory suspension = suspensions[update.market];
+    delete suspensions[update.market];
+    if (_isSuspended(market.spoke, reserveId, suspension)) {
+      ISpokeConfigurator(CONFIGURATOR).updateCollateralFactor(
+        market.spoke,
+        reserveId,
+        suspension.key,
+        _collateralFactor(market.spoke, reserveId, suspension.replacedKey)
+      );
+    }
+
     if (uint256(bytes32(value)) == 1) {
       (, uint32 replacedKey, ) = _latestDynamicReserveConfig(market.spoke, reserveId);
       uint32 key = ISpokeConfigurator(CONFIGURATOR).addCollateralFactor(market.spoke, reserveId, 0);
       suspensions[update.market] = Suspension(key, replacedKey);
-      return;
     }
-
-    Suspension memory suspension = suspensions[update.market];
-    delete suspensions[update.market];
-    ISpokeConfigurator(CONFIGURATOR).updateCollateralFactor(
-      market.spoke,
-      reserveId,
-      suspension.key,
-      _replacedCf(market.spoke, reserveId, suspension.replacedKey)
-    );
   }
 }
