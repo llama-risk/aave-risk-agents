@@ -52,7 +52,7 @@ abstract contract AaveV4EquityForkTestBase is AaveV4ForkTestBase {
 
   function _grantSuspendRoles(address agent) internal {
     _grantRole(CONFIGURATOR, ISpokeConfigurator.addCollateralFactor.selector, agent);
-    _grantRole(CONFIGURATOR, ISpokeConfigurator.updateCollateralFactor.selector, agent);
+    _grantRole(CONFIGURATOR, ISpokeConfigurator.updateDynamicReserveConfig.selector, agent);
   }
 
   function _send(

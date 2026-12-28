@@ -4,6 +4,7 @@ pragma solidity ^0.8.27;
 import {AaveV4EquitySuspendAgent} from '../../../src/contracts/agent/v4/AaveV4EquitySuspendAgent.sol';
 import {IHub} from '../../../src/contracts/dependencies/v4/IHub.sol';
 import {ISpoke} from '../../../src/contracts/dependencies/v4/ISpoke.sol';
+import {ISpokeConfigurator} from '../../../src/contracts/dependencies/v4/ISpokeConfigurator.sol';
 import {AaveV4BaseFork, ISpokeUser} from './AaveV4ForkTestBase.sol';
 import {AaveV4EquityForkTestBase} from './AaveV4EquityForkTestBase.sol';
 
@@ -42,6 +43,32 @@ contract AaveV4EquitySuspendAgent_BaseForkTest is AaveV4EquityForkTestBase('Equi
     assertEq(_cf(key + 1), NVDA_CF);
     vm.prank(user);
     ISpokeUser(SPOKE).borrow(usdc, 100e6, user);
+  }
+
+  function test_restore_copiesGovernanceChange() public {
+    uint32 key = _latestKey();
+    assertTrue(_send(_agentId, 'EquitySuspendUpdate', abi.encode(uint256(1))));
+
+    ISpokeConfigurator configurator = ISpokeConfigurator(CONFIGURATOR);
+    ISpoke.DynamicReserveConfig memory config = ISpoke(SPOKE).getDynamicReserveConfig(
+      _reserveId,
+      key + 1
+    );
+    config.maxLiquidationBonus = 107_00;
+    // the agent holds the configurator role the change needs
+    vm.startPrank(_agent);
+    vm.expectRevert(bytes4(keccak256('InvalidCollateralFactor()')));
+    configurator.updateDynamicReserveConfig(SPOKE, _reserveId, key + 1, config);
+
+    config = ISpoke.DynamicReserveConfig(80_00, 107_00, 5_00);
+    configurator.updateDynamicReserveConfig(SPOKE, _reserveId, key, config);
+    vm.stopPrank();
+
+    assertTrue(_send(_agentId, 'EquitySuspendUpdate', abi.encode(uint256(0))));
+    assertEq(
+      abi.encode(ISpoke(SPOKE).getDynamicReserveConfig(_reserveId, key + 1)),
+      abi.encode(config)
+    );
   }
 
   function test_refusedRestore_expiresBeforeTheHoldEnds() public {
