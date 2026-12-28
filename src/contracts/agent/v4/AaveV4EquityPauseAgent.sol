@@ -16,11 +16,12 @@ import {ISpokeConfigurator} from '../../dependencies/v4/ISpokeConfigurator.sol';
  *         unpause. Pause is valid only while the adapter is holding and the reserve isn't paused,
  *         and also snapshots the held price. Unpause is valid only for the agent's own pause, once
  *         no hold is in force (released or cancelled), and within UNPAUSE_WINDOW of the pause.
- *         Past that, or after someone else unpaused it, a pause is never treated as the agent's.
+ *         If someone else unpauses the reserve, sync() must run before they pause it again, or the
+ *         agent can still lift that pause.
  */
 contract AaveV4EquityPauseAgent is BaseAaveV4EquityAgent {
-  /// @notice A hold can be released from at most 4 days after it starts
-  uint256 public constant UNPAUSE_WINDOW = 5 days;
+  /// @notice A hold started early keeps its releaseAfter, at most 7 days away (3 days lead + 4)
+  uint256 public constant UNPAUSE_WINDOW = 8 days;
 
   mapping(address market => uint256) public pausedAt;
 
