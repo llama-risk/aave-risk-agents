@@ -131,6 +131,15 @@ contract SpokeMock {
     uint32 key,
     ISpoke.DynamicReserveConfig memory config
   ) external {
+    // the Spoke's rules: an existing key can't be written with CF 0, and bonus x CF stays under 100%
+    require(
+      _dynamicConfigs[reserveId][key].maxLiquidationBonus == 0 || config.collateralFactor != 0,
+      'InvalidCollateralFactor'
+    );
+    require(
+      uint256(config.maxLiquidationBonus) * config.collateralFactor <= 99_99 * 100_00,
+      'InvalidCollateralFactorAndMaxLiquidationBonus'
+    );
     _dynamicConfigs[reserveId][key] = config;
   }
 
@@ -245,6 +254,16 @@ contract SpokeConfiguratorMock is ConfiguratorMock {
     ISpoke.DynamicReserveConfig memory config = target.getDynamicReserveConfig(reserveId, key);
     config.collateralFactor = collateralFactor;
     target.setDynamicReserveConfig(reserveId, key, config);
+  }
+
+  function updateDynamicReserveConfig(
+    address spoke,
+    uint256 reserveId,
+    uint32 key,
+    ISpoke.DynamicReserveConfig calldata config
+  ) external {
+    calls++;
+    SpokeMock(spoke).setDynamicReserveConfig(reserveId, key, config);
   }
 
   function pauseReserve(address spoke, uint256 reserveId) external {

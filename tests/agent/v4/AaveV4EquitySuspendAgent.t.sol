@@ -31,7 +31,7 @@ contract AaveV4EquitySuspendAgent_Test is AaveV4EquityAgentTestBase('EquitySuspe
     _allow(
       agent,
       address(_configurator),
-      ISpokeConfigurator.updateCollateralFactor.selector,
+      ISpokeConfigurator.updateDynamicReserveConfig.selector,
       allowed
     );
   }
@@ -48,7 +48,7 @@ contract AaveV4EquitySuspendAgent_Test is AaveV4EquityAgentTestBase('EquitySuspe
   }
 
   function test_suspend_invalidWhenLatestCfIsZero() public {
-    _configurator.updateCollateralFactor(address(_spoke), RESERVE_ID, 0, 0);
+    _configurator.addCollateralFactor(address(_spoke), RESERVE_ID, 0);
     assertFalse(_valid(SUSPEND));
   }
 
@@ -88,29 +88,35 @@ contract AaveV4EquitySuspendAgent_Test is AaveV4EquityAgentTestBase('EquitySuspe
     assertEq(_config(3).collateralFactor, 50_00);
   }
 
-  function test_afterGovernanceKey_blockedWhileHoldScheduled() public {
+  function test_suspendAgain_duringHold() public {
     _run(SUSPEND);
     _configurator.addCollateralFactor(address(_spoke), RESERVE_ID, 50_00);
     _adapter.setHold(block.timestamp + 1 days, block.timestamp + 1 days + 8 hours, 2e18);
+    assertTrue(_valid(SUSPEND));
+    assertFalse(_valid(RESTORE));
 
-    // suspending again would leave the agent's key at 0, so it waits for the restore
-    assertFalse(_valid(SUSPEND));
+    vm.warp(block.timestamp + 1 days);
+    assertFalse(_valid(RESTORE));
+    assertTrue(_run(SUSPEND));
+    assertEq(_config(1).collateralFactor, CF);
+    assertEq(_spoke.getReserve(RESERVE_ID).dynamicConfigKey, 3);
+    assertEq(_config(3).collateralFactor, 0);
     assertFalse(_valid(RESTORE));
   }
 
-  function test_bonusChangeWhileSuspended_hasToReachTheLatestKeyToo() public {
+  function test_restore_copiesReplacedKeysFullConfig() public {
     _run(SUSPEND);
-    _setBonus(0, 107_00);
+    ISpoke.DynamicReserveConfig memory config = ISpoke.DynamicReserveConfig(70_00, 120_00, 10_00);
+    _configurator.updateDynamicReserveConfig(address(_spoke), RESERVE_ID, 0, config);
     assertTrue(_run(RESTORE));
-    assertEq(_config(1).collateralFactor, CF);
-    assertEq(_config(1).maxLiquidationBonus, 105_00); // new positions miss the change
+    assertEq(abi.encode(_config(1)), abi.encode(config));
 
     _run(SUSPEND);
-    _setBonus(1, 107_00);
-    _setBonus(2, 107_00);
+    // CF 85% doesn't fit the suspended key's 120% bonus, so the CF alone would revert
+    config = ISpoke.DynamicReserveConfig(85_00, 110_00, 5_00);
+    _configurator.updateDynamicReserveConfig(address(_spoke), RESERVE_ID, 1, config);
     assertTrue(_run(RESTORE));
-    assertEq(_config(2).collateralFactor, CF);
-    assertEq(_config(2).maxLiquidationBonus, 107_00);
+    assertEq(abi.encode(_config(2)), abi.encode(config));
   }
 
   function test_keyAddedAtZeroCfWhileSuspended_staysAtZero() public {
@@ -125,9 +131,13 @@ contract AaveV4EquitySuspendAgent_Test is AaveV4EquityAgentTestBase('EquitySuspe
     assertFalse(_valid(SUSPEND));
   }
 
-  function test_restore_invalidWhenReplacedCfIsZero() public {
+  function test_restore_invalidWhenReplacedKeyUnreadable() public {
     _run(SUSPEND);
-    _configurator.updateCollateralFactor(address(_spoke), RESERVE_ID, 0, 0);
+    vm.mockCallRevert(
+      address(_spoke),
+      abi.encodeCall(_spoke.getDynamicReserveConfig, (RESERVE_ID, 0)),
+      ''
+    );
     assertFalse(_valid(RESTORE));
   }
 
@@ -170,12 +180,5 @@ contract AaveV4EquitySuspendAgent_Test is AaveV4EquityAgentTestBase('EquitySuspe
   function _suspension() internal view returns (bytes memory) {
     (uint32 key, uint32 replacedKey) = _suspendAgent.suspensions(_market);
     return abi.encode(key, replacedKey);
-  }
-
-  function _setBonus(uint32 key, uint32 bonus) internal {
-    ISpoke.DynamicReserveConfig memory config = _config(key);
-    config.maxLiquidationBonus = bonus;
-    vm.prank(address(_configurator));
-    _spoke.setDynamicReserveConfig(RESERVE_ID, key, config);
   }
 }
