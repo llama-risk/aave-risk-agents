@@ -98,6 +98,33 @@ contract AaveV4EquitySuspendAgent_Test is AaveV4EquityAgentTestBase('EquitySuspe
     assertFalse(_valid(RESTORE));
   }
 
+  function test_bonusChangeWhileSuspended_hasToReachTheLatestKeyToo() public {
+    _run(SUSPEND);
+    _setBonus(0, 107_00);
+    assertTrue(_run(RESTORE));
+    assertEq(_config(1).collateralFactor, CF);
+    assertEq(_config(1).maxLiquidationBonus, 105_00); // new positions miss the change
+
+    _run(SUSPEND);
+    _setBonus(1, 107_00);
+    _setBonus(2, 107_00);
+    assertTrue(_run(RESTORE));
+    assertEq(_config(2).collateralFactor, CF);
+    assertEq(_config(2).maxLiquidationBonus, 107_00);
+  }
+
+  function test_keyAddedAtZeroCfWhileSuspended_staysAtZero() public {
+    _run(SUSPEND);
+    // addMaxLiquidationBonus and addLiquidationFee copy the latest key's CF, 0 here
+    _configurator.addCollateralFactor(address(_spoke), RESERVE_ID, 0);
+    assertTrue(_run(RESTORE));
+    assertEq(_config(1).collateralFactor, CF);
+    assertEq(_spoke.getReserve(RESERVE_ID).dynamicConfigKey, 2);
+    assertEq(_config(2).collateralFactor, 0);
+    assertFalse(_valid(RESTORE));
+    assertFalse(_valid(SUSPEND));
+  }
+
   function test_restore_invalidWhenReplacedCfIsZero() public {
     _run(SUSPEND);
     _configurator.updateCollateralFactor(address(_spoke), RESERVE_ID, 0, 0);
@@ -143,5 +170,12 @@ contract AaveV4EquitySuspendAgent_Test is AaveV4EquityAgentTestBase('EquitySuspe
   function _suspension() internal view returns (bytes memory) {
     (uint32 key, uint32 replacedKey) = _suspendAgent.suspensions(_market);
     return abi.encode(key, replacedKey);
+  }
+
+  function _setBonus(uint32 key, uint32 bonus) internal {
+    ISpoke.DynamicReserveConfig memory config = _config(key);
+    config.maxLiquidationBonus = bonus;
+    vm.prank(address(_configurator));
+    _spoke.setDynamicReserveConfig(RESERVE_ID, key, config);
   }
 }
