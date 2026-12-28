@@ -129,6 +129,10 @@ abstract contract AaveV4ForkTestBase is Test {
     _postSetup();
   }
 
+  function _expirationPeriod() internal view virtual returns (uint256) {
+    return 1 days;
+  }
+
   function _minimumDelay() internal view virtual returns (uint256) {
     return 1 days;
   }
@@ -144,7 +148,7 @@ abstract contract AaveV4ForkTestBase is Test {
           isAgentEnabled: true,
           isAgentPermissioned: false,
           isMarketsFromAgentEnabled: false,
-          expirationPeriod: 1 days,
+          expirationPeriod: _expirationPeriod(),
           minimumDelay: _minimumDelay(),
           updateType: updateType,
           allowedMarkets: _allowedMarkets(),
