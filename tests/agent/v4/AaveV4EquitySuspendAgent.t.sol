@@ -173,6 +173,36 @@ contract AaveV4EquitySuspendAgent_Test is AaveV4EquityAgentTestBase('EquitySuspe
     assertEq(_suspension(), abi.encode(uint32(2), uint32(1)));
   }
 
+  function test_restore_needsOwnPermission() public {
+    assertTrue(_run(SUSPEND));
+    assertTrue(_valid(RESTORE));
+    _allow(
+      address(_agent),
+      address(_configurator),
+      ISpokeConfigurator.updateDynamicReserveConfig.selector,
+      false
+    );
+    assertFalse(_valid(RESTORE));
+  }
+
+  function test_restore_needsConfiguratorPermissionOnSpoke() public {
+    assertTrue(_run(SUSPEND));
+    assertTrue(_valid(RESTORE));
+    _allow(
+      address(_configurator),
+      address(_spoke),
+      ISpoke.updateDynamicReserveConfig.selector,
+      false
+    );
+    assertFalse(_valid(RESTORE));
+  }
+
+  function test_suspend_needsConfiguratorPermissionOnSpoke() public {
+    assertTrue(_valid(SUSPEND));
+    _allow(address(_configurator), address(_spoke), ISpoke.addDynamicReserveConfig.selector, false);
+    assertFalse(_valid(SUSPEND));
+  }
+
   function _config(uint32 key) internal view returns (ISpoke.DynamicReserveConfig memory) {
     return _spoke.getDynamicReserveConfig(RESERVE_ID, key);
   }

@@ -5,6 +5,7 @@ import {RangeValidationModule} from 'chaos-agents/src/contracts/modules/RangeVal
 
 import {AaveV4EquityPauseAgent} from '../../../src/contracts/agent/v4/AaveV4EquityPauseAgent.sol';
 import {ISpokeConfigurator} from '../../../src/contracts/dependencies/v4/ISpokeConfigurator.sol';
+import {ISpoke} from '../../../src/contracts/dependencies/v4/ISpoke.sol';
 import {AaveV4EquityAgentTestBase} from './AaveV4EquityAgentTestBase.sol';
 
 contract AaveV4EquityPauseAgent_Test is AaveV4EquityAgentTestBase('EquityPauseUpdate') {
@@ -125,6 +126,13 @@ contract AaveV4EquityPauseAgent_Test is AaveV4EquityAgentTestBase('EquityPauseUp
       abi.encodeWithSelector(_spoke.getReserveConfig.selector),
       ''
     );
+    assertFalse(_valid(value));
+  }
+
+  function test_pause_needsConfiguratorPermissionOnSpoke() public {
+    bytes memory value = _validValue();
+    assertTrue(_valid(value));
+    _allow(address(_configurator), address(_spoke), ISpoke.updateReserveConfig.selector, false);
     assertFalse(_valid(value));
   }
 
